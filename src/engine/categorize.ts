@@ -7,13 +7,19 @@ export function extractMerchantKey(description: string): string {
   // Extract merchant/employer segment from Indian bank & UPI narrations:
   // Handles slashes, hyphens, pipes, asterisks, and filters out bank codes / IFSC / transfer prefixes.
   const noise = new Set([
-    'upi', 'dr', 'cr', 'neft', 'neft cr', 'neft dr', 'imps', 'rtgs',
-    'pos', 'atm', 'bil', 'nach', 'nach dr', 'nach cr', 'nach tp',
-    'ach', 'ach d', 'ach dr', 'ach cr', 'ecs', 'ecs dr', 'ecs cr',
+    'upi', 'dr', 'cr', 'neft', 'neft cr', 'neft dr', 'imps', 'rtgs', 'ft',
+    'pos', 'atm', 'atw', 'nwd', 'bil', 'nach', 'nach dr', 'nach cr', 'nach tp',
+    'ach', 'ach d', 'ach c', 'ach dr', 'ach cr', 'tp ach', 'ecs', 'ecs dr', 'ecs cr',
     'ib billpay dr', 'ib billpay', 'billpay', 'autopay', 'si',
     'vps', 'ips', 'atd', 'by transfer', 'to transfer',
     'inb', 'mb', 'rev', 'trf',
   ]);
+
+  // Special case: HDFC/bank Credit Card AutoPay e.g. "CC 000489377XXXXXX6416 AUTOPAY SI-MAD"
+  const ccMatch = raw.match(/\bcc\s+\d*x+(\d{4})\b/i);
+  if (ccMatch) {
+    return `credit card ${ccMatch[1]}`;
+  }
 
   const parts = raw
     .split(/[\/\-|*]+/)
@@ -23,13 +29,20 @@ export function extractMerchantKey(description: string): string {
       if (noise.has(p)) return false;
       // Skip IFSC codes (e.g. HDFC0000123, SBIN0001234) and pure ref tokens
       if (/^[a-z]{4}0[a-z0-9]{6}$/i.test(p)) return false;
+      // Skip masked account/card/VPA tokens (e.g. *************.brk@validyes)
+      if (/^\*{3,}/.test(p)) return false;
       return true;
     });
 
-  const candidate = parts.find((p) => !p.includes('@') && p.length >= 3) ?? parts[0] ?? raw;
+  // Prefer clearing/corporate entity over personal name in FT lines (e.g. "FT- 1326...-PIYUSH JA-5750...- BSE CLEARING LIMITED -")
+  const candidate =
+    parts.find((p) => /(clearing|limited|ltd|corp|bank|finserv|capital|housing|cred|zerodha|airtel|jio|apple)/i.test(p) && !p.includes('@')) ??
+    parts.find((p) => !p.includes('@') && p.length >= 3) ??
+    parts[0] ??
+    raw;
   return (
     candidate
-      .replace(/^(ach\s*d|ach\s*dr|nach\s*dr|nach\s*tp|ecs\s*dr|ib\s*billpay\s*dr|billpay|autopay)\s+/g, '')
+      .replace(/^(ach\s*d|ach\s*c|ach\s*dr|nach\s*dr|nach\s*tp|tp\s*ach|ecs\s*dr|ib\s*billpay\s*dr|billpay|autopay)\s+/g, '')
       .replace(/\b\d{1,2}[-/]\d{1,2}[-/]\d{2,4}\b/g, '')
       .replace(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\s*\d{0,4}\b/g, '')
       .replace(/\b\d{4,}\b/g, '')
@@ -46,11 +59,11 @@ const KEYWORD_RULES: Array<{ keywords: string[]; category: Category }> = [
     category: 'Food & Dining',
   },
   {
-    keywords: ['dmart', 'd-mart', 'bigbasket', 'blinkit', 'zepto', 'instamart', 'kirana', 'supermarket', 'grocery', 'grocer', 'milk', 'dairy', 'nature basket'],
+    keywords: ['dmart', 'd-mart', 'bigbasket', 'blinkit', 'zepto', 'instamart', 'kirana', 'supermarket', 'grocery', 'grocer', 'milk', 'dairy', 'nature basket', 'vegetable', 'fruit', 'friut', 'general stor', 'mart '],
     category: 'Groceries',
   },
   {
-    keywords: ['uber', 'ola', 'rapido', 'petrol', 'diesel', 'fuel', 'hpcl', 'bpcl', 'iocl', 'shell', 'metro', 'fastag', 'irctc', 'indigo'],
+    keywords: ['uber', 'ola', 'rapido', 'roppen', 'petrol', 'petroleum', 'diesel', 'fuel', 'hpcl', 'bpcl', 'iocl', 'coco bp', 'shell', 'metro', 'fastag', 'irctc', 'indigo'],
     category: 'Transport & Fuel',
   },
   {
@@ -58,11 +71,11 @@ const KEYWORD_RULES: Array<{ keywords: string[]; category: Category }> = [
     category: 'Utilities & Bills',
   },
   {
-    keywords: ['amazon', 'flipkart', 'myntra', 'ajio', 'nykaa', 'croma', 'reliance digital', 'decathlon', 'mall'],
+    keywords: ['amazon', 'flipkart', 'myntra', 'ajio', 'meesho', 'nykaa', 'croma', 'reliance digital', 'decathlon', 'mall', 'zudio'],
     category: 'Shopping',
   },
   {
-    keywords: ['apollo', 'medplus', 'pharmacy', 'hospital', 'clinic', 'doctor', 'diagnostic', '1mg', 'pharmeasy', 'practo', 'medical'],
+    keywords: ['apollo', 'medplus', 'pharmacy', 'hospital', 'clinic', 'doctor', 'diagnostic', '1mg', 'pharmeasy', 'practo', 'medical', 'medico', 'generic', 'wellness', 'multispeciali'],
     category: 'Health & Medical',
   },
   {
@@ -70,15 +83,15 @@ const KEYWORD_RULES: Array<{ keywords: string[]; category: Category }> = [
     category: 'Rent & Housing',
   },
   {
-    keywords: ['netflix', 'spotify', 'prime', 'hotstar', 'youtube', 'apple.com', 'google play', 'cult', 'gym'],
+    keywords: ['netflix', 'spotify', 'prime', 'hotstar', 'youtube', 'apple', 'google play', 'cult', 'gym'],
     category: 'Subscriptions',
   },
   {
-    keywords: ['zerodha', 'groww', 'kuvera', 'coin', 'sip', 'mutual fund', 'iccl', 'bse star', 'nps', 'ppf'],
+    keywords: ['zerodha', 'groww', 'kuvera', 'coin', 'sip', 'mutual fund', 'iccl', 'indian clearing', 'bse star', 'bse clearing', 'nps', 'ppf'],
     category: 'Investments & SIP',
   },
   {
-    keywords: ['emi', 'loan', 'hdfc ltd', 'bajaj finserv', 'nach'],
+    keywords: ['emi', 'loan', 'hdfc ltd', 'bajaj finserv', 'nach', 'tatacapital', 'tatacaphous', 'yes bank', 'cred club', 'cred.club', 'cred utility', 'dreamplug', 'autopay si'],
     category: 'EMI & Debt',
   },
 ];

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { computeTodaySummary } from '../calculations';
-import { extractMerchantKey } from '../categorize';
+import { categorizeTransaction, extractMerchantKey } from '../categorize';
 import { detectRecurringChanges, detectRecurringPatterns } from '../recurring';
 import { parseBankPdfLines } from '../statementParser';
 import type { ConfirmedRecurringItem, FinancialProfile, Transaction } from '../types';
@@ -162,5 +162,35 @@ describe('Recurring income & obligations detection', () => {
     expect(detected.some((d) => d.kind === 'emi' && d.label === 'Credit Card Bill' && d.merchantKey === 'cred club')).toBe(true);
     expect(detected.some((d) => d.kind === 'emi' && d.merchantKey.includes('bajaj finserv'))).toBe(true);
     expect(detected.some((d) => d.kind === 'sip' && d.merchantKey.includes('mutual fund'))).toBe(true);
+  });
+
+  it('detects real HDFC multi-date ICCL/Zerodha SIPs, Tata Capital & Yes Bank EMIs, CC AutoPay, Airtel Xstream, and categorizes local vegetable stores as Groceries', () => {
+    const mk = (id: string, date: string, desc: string, amt: number, type: 'debit' | 'credit' = 'debit') =>
+      tx(id, date, desc, extractMerchantKey(desc), amt, type);
+
+    const txs: Transaction[] = [
+      mk('z1', '2026-10-03', 'UPI-AUTOPAY-INDIAN CLEARING CORP-ZERODHA.ICCL7.BRK@VALIDYES-HDFC0000060-624434985099-NOTIFICATION FOR E', 500000),
+      mk('z2', '2026-10-14', 'UPI-AUTOPAY-INDIAN CLEARING CORP-ZERODHA.ICCL7.BRK@VALIDYES-HDFC0000060-624557062436-NOTIFICATION FOR E', 500000),
+      mk('z3', '2026-11-04', 'UPI-AUTOPAY-INDIAN CLEARING CORP-*************.BRK@VALIDYES-HDFC0000060-665325620170-NOTIFICATION FOR E', 500000),
+      mk('z4', '2026-11-18', 'UPI-AUTOPAY-INDIAN CLEARING CORP-*************.BRK@VALIDYES-HDFC0000060-665445797340-NOTIFICATION FOR E', 500000),
+      mk('tc1', '2026-10-05', 'ACH D- TATACAPITALHOUSINGFI-TCHHF0639000', 2200000),
+      mk('tc2', '2026-11-05', 'ACH D- TATACAPITALHOUSINGFI-TCHHF0639000', 2200000),
+      mk('yb1', '2026-10-06', 'ACH D- YES BANK-ENACH4483604061913262471', 850000),
+      mk('yb2', '2026-11-06', 'ACH D- YES BANK-ENACH1401307823050263092', 850000),
+      mk('cc1', '2026-10-12', 'CC 000489377XXXXXX6416 AUTOPAY SI-MAD', 1950000),
+      mk('cc2', '2026-11-12', 'CC 000489377XXXXXX6416 AUTOPAY SI-MAD', 2840000),
+      mk('ax1', '2026-10-15', 'UPI-AUTOPAY-AIRTELXSTREAM-AIRTELXSTREAM.PAYU@ICICI-ICIC0DC0099-110760061736-UPI MANDATE', 99900),
+      mk('ax2', '2026-11-15', 'UPI-AUTOPAY-AIRTELXSTREAM-**************PAYU@ICICI-ICIC0DC0099-111000432918-UPI MANDATE', 99900),
+    ];
+
+    const detected = detectRecurringPatterns(txs, [], []);
+    expect(detected.some((d) => d.kind === 'sip' && d.merchantKey.includes('indian clearing') && d.amountPaise === 1000000)).toBe(true);
+    expect(detected.some((d) => d.kind === 'emi' && d.merchantKey.includes('tatacapitalhousingfi'))).toBe(true);
+    expect(detected.some((d) => d.kind === 'emi' && d.merchantKey.includes('yes bank'))).toBe(true);
+    expect(detected.some((d) => d.kind === 'emi' && d.label === 'Credit Card Bill' && d.merchantKey === 'credit card 6416')).toBe(true);
+    expect(detected.some((d) => d.kind === 'subscription_utility' && d.merchantKey.includes('airtelxstream'))).toBe(true);
+
+    expect(categorizeTransaction('UPI-RAJNANDINI VEGETABLE-Q519100412@YBL-YESB0YBLUPI-313871839531-SENT USING PAYTM U', 25000, 'debit', {})).toBe('Groceries');
+    expect(categorizeTransaction('UPI-VEDANT GENERIC MEDIC-Q377905653@YBL-YESB0YBLUPI-313999680628-SENT USING PAYTM U', 45000, 'debit', {})).toBe('Health & Medical');
   });
 });

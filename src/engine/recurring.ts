@@ -29,6 +29,9 @@ function classifyRecurringKind(
 ): { kind: RecurringKind; label: string; isVariableCard?: boolean } | null {
   const text = description.toLowerCase();
   if (type === 'credit') {
+    if (/(dividend|intdiv|fnldiv|interest paid)/.test(text)) {
+      return null;
+    }
     if (/(sal|salary|payroll|neft cr|employer)/.test(text)) {
       return { kind: 'salary', label: 'Salary' };
     }
@@ -36,22 +39,22 @@ function classifyRecurringKind(
   }
 
   // Check specific categories BEFORE generic ACH/NACH/ECS so NACH SIPs & Insurance aren't misclassified as EMIs
-  if (/(sip|mutual fund|zerodha|groww|kuvera|coin|nps|iccl|indian clearing|bse star|amc|mf |hdfc mf|sbi mf|icici pru mf|nippon|parag|axis mf|mirae|upstox|angel)/.test(text)) {
+  if (/(sip|mutual fund|zerodha|groww|kuvera|coin|nps|iccl|indian clearing|bse star|bse clearing|amc|mf |hdfc mf|sbi mf|icici pru mf|nippon|parag|axis mf|mirae|upstox|angel)/.test(text)) {
     return { kind: 'sip', label: 'SIP / Investment' };
   }
   if (/(lic|hdfc life|icici pru|tata aia|max life|sbi life|star health|niva|care health|hdfc ergo|insurance|policy|acko|bajaj allianz)/.test(text)) {
     return { kind: 'insurance', label: 'Insurance' };
   }
-  if (/(cred|sbicard|sbi card|credit card|cc bill|onecard|amex|rbl card|indusind card|scb card|hdfc card|icici card|axis card)/.test(text)) {
+  if (/(cred|dreamplug|sbicard|sbi card|credit card|cc bill|onecard|amex|rbl card|indusind card|scb card|hdfc card|icici card|axis card|autopay si|\bcc\s+\d*x+\d{4}\b)/.test(text)) {
     return { kind: 'emi', label: 'Credit Card Bill', isVariableCard: true };
   }
   if (/(rent|nobroker|landlord|mygate|society|maintenance)/.test(text)) {
     return { kind: 'rent', label: 'Rent' };
   }
-  if (/(netflix|spotify|prime|hotstar|youtube|apple|airtel|jio|vi |vodafone|msedcl|mahavitaran|electricity|broadband|mngl|gas|water|billdesk|bbps|bharat bill|tata power|bescom)/.test(text)) {
+  if (/(netflix|spotify|prime|hotstar|youtube|apple|airtel|jio|vi |vodafone|msedcl|mahavitaran|electricity|broadband|mngl|gas|water|billdesk|bbps|bharat bill|tata power|bescom|ketto)/.test(text)) {
     return { kind: 'subscription_utility', label: 'Subscription / Utility' };
   }
-  if (/(emi|ecs|nach|ach|hdfc ltd|bajaj finserv|lic hfl|pnb housing|home loan|car loan|loan|icici bank|axis bank|kotak)/.test(text)) {
+  if (/(emi|ecs|nach|enach|ach|hdfc ltd|bajaj finserv|tatacapital|tatacaphous|lic hfl|pnb housing|home loan|car loan|loan|yes bank|icici bank|axis bank|kotak)/.test(text)) {
     return { kind: 'emi', label: 'EMI' };
   }
   // Surface any other monthly recurring debit with consistent amount so nothing is silently missed
@@ -85,7 +88,7 @@ export function detectRecurringPatterns(
       tx.description &&
       (!key ||
         key === 'unknown' ||
-        /^(ach d|ach dr|nach dr|nach tp|ecs dr|ib billpay|autopay|billpay)/.test(key) ||
+        /^(ach d|ach c|ach dr|nach dr|nach tp|tp ach|ecs dr|ib billpay|autopay|billpay|ft|cc\s+\d)/.test(key) ||
         /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)\d{0,4}\b/.test(key))
     ) {
       key = extractMerchantKey(tx.description);
@@ -109,21 +112,38 @@ export function detectRecurringPatterns(
 
     const sample = txs[0];
 
-    // Check amount consistency: Credit Card bills vary each month; Utilities <= 40%; SIP/Insurance <= 15%; EMI/Salary/Rent <= 5%
-    const amounts = txs.map((t) => t.amountPaise).sort((a, b) => a - b);
-    const medianAmt = amounts[Math.trunc(amounts.length / 2)];
-    if (medianAmt <= 0) continue;
+    // Group monthly totals for multi-debit SIPs/EMIs (e.g. weekly Zerodha/ICCL SIPs or split ACH loan tranches)
+    const monthTotalsMap = new Map<string, number>();
+    for (const t of txs) {
+      const m = t.date.slice(0, 7);
+      monthTotalsMap.set(m, (monthTotalsMap.get(m) ?? 0) + t.amountPaise);
+    }
+    const isMultiPerMonth = txs.length > months.size;
 
-    const isNearFixedAmount = amounts.every((a) => Math.abs(a - medianAmt) * 100 <= medianAmt * 5);
+    const rawAmounts = txs.map((t) => t.amountPaise).sort((a, b) => a - b);
+    const rawMedianAmt = rawAmounts[Math.trunc(rawAmounts.length / 2)];
+    if (rawMedianAmt <= 0) continue;
+
+    const isNearFixedAmount = rawAmounts.every((a) => Math.abs(a - rawMedianAmt) * 100 <= rawMedianAmt * 5);
     const classified = classifyRecurringKind(sample.description, sample.type, isNearFixedAmount);
     if (!classified) continue;
+
+    const allowMultiDebitMonth =
+      isMultiPerMonth && (classified.kind === 'sip' || classified.kind === 'emi');
+
+    const amounts = allowMultiDebitMonth
+      ? Array.from(monthTotalsMap.values()).sort((a, b) => a - b)
+      : rawAmounts;
+    const medianAmt = amounts[Math.trunc(amounts.length / 2)];
+    if (medianAmt <= 0) continue;
 
     // Check day-of-month consistency (+-7 days for variable cards/utilities, +-5 days otherwise, or all end-of-month 28..31)
     const days = txs.map((t) => parseDayOfMonth(t.date)).sort((a, b) => a - b);
     const medianDay = days[Math.trunc(days.length / 2)];
     const allEndOfMonth = days.every((d) => d >= 28);
     const dayWindow = classified.isVariableCard || classified.kind === 'subscription_utility' ? 7 : 5;
-    const daysConsistent = allEndOfMonth || days.every((d) => Math.abs(d - medianDay) <= dayWindow);
+    const daysConsistent =
+      allowMultiDebitMonth || allEndOfMonth || days.every((d) => Math.abs(d - medianDay) <= dayWindow);
     if (!daysConsistent) continue;
 
     const tolerancePct = classified.isVariableCard
@@ -131,11 +151,12 @@ export function detectRecurringPatterns(
       : classified.kind === 'subscription_utility'
         ? 40
         : classified.kind === 'sip' || classified.kind === 'insurance'
-          ? 15
+          ? 25
           : 5;
-    const amountsConsistent = classified.isVariableCard
-      ? true
-      : amounts.every((a) => Math.abs(a - medianAmt) * 100 <= medianAmt * tolerancePct);
+    const amountsConsistent =
+      classified.isVariableCard || (allowMultiDebitMonth && classified.kind === 'sip')
+        ? true
+        : amounts.every((a) => Math.abs(a - medianAmt) * 100 <= medianAmt * tolerancePct);
     if (!amountsConsistent) continue;
 
     const healedMerchantKey = sig.slice(sig.indexOf(':') + 1);
