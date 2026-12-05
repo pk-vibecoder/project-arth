@@ -24,6 +24,7 @@ function ordinalDay(day: number): string {
 function classifyRecurringKind(
   description: string,
   type: 'debit' | 'credit',
+  isExactMonthlyAmount: boolean,
 ): { kind: RecurringKind; label: string } | null {
   const text = description.toLowerCase();
   if (type === 'credit') {
@@ -33,20 +34,24 @@ function classifyRecurringKind(
     return { kind: 'salary', label: 'Salary' };
   }
 
-  if (/(emi|ecs|nach|ach|hdfc ltd|bajaj finserv|lic hfl|pnb housing|home loan|loan)/.test(text)) {
+  if (/(emi|ecs|nach|ach|hdfc ltd|bajaj finserv|lic hfl|pnb housing|home loan|loan|cred|sbicard|icici bank|axis bank|kotak)/.test(text)) {
     return { kind: 'emi', label: 'EMI' };
   }
-  if (/(sip|mutual fund|zerodha|groww|kuvera|coin|nps|iccl|bse star|amc|mf )/.test(text)) {
+  if (/(sip|mutual fund|zerodha|groww|kuvera|coin|nps|iccl|indian clearing|bse star|amc|mf |hdfc mf|sbi mf|icici pru mf|nippon|parag|axis mf|mirae|upstox|angel)/.test(text)) {
     return { kind: 'sip', label: 'SIP / Investment' };
   }
-  if (/(lic|hdfc life|icici pru|star health|niva|insurance|policy|acko)/.test(text)) {
+  if (/(lic|hdfc life|icici pru|tata aia|max life|sbi life|star health|niva|care health|hdfc ergo|insurance|policy|acko|bajaj allianz)/.test(text)) {
     return { kind: 'insurance', label: 'Insurance' };
   }
   if (/(rent|nobroker|landlord|mygate|society|maintenance)/.test(text)) {
     return { kind: 'rent', label: 'Rent' };
   }
-  if (/(netflix|spotify|prime|hotstar|airtel|jio|msedcl|mahavitaran|electricity|broadband|mngl|gas|water)/.test(text)) {
+  if (/(netflix|spotify|prime|hotstar|youtube|apple|airtel|jio|vi |vodafone|msedcl|mahavitaran|electricity|broadband|mngl|gas|water|billdesk|bbps|bharat bill)/.test(text)) {
     return { kind: 'subscription_utility', label: 'Subscription / Utility' };
+  }
+  // Surface any other monthly recurring debit (e.g. exact fixed debit or consistent monthly bill) so nothing is silently missed
+  if (isExactMonthlyAmount) {
+    return { kind: 'subscription_utility', label: 'Recurring Obligation' };
   }
   return null;
 }
@@ -85,25 +90,29 @@ export function detectRecurringPatterns(
     if (months.size < 2) continue;
 
     const sample = txs[0];
-    const classified = classifyRecurringKind(sample.description, sample.type);
-    if (!classified) continue;
 
-    // Check day-of-month consistency (within 3 days, or all end-of-month 28..31)
+    // Check day-of-month consistency (within 5 days for weekends/holidays, or all end-of-month 28..31)
     const days = txs.map((t) => parseDayOfMonth(t.date)).sort((a, b) => a - b);
     const medianDay = days[Math.trunc(days.length / 2)];
     const allEndOfMonth = days.every((d) => d >= 28);
-    const daysConsistent = allEndOfMonth || days.every((d) => Math.abs(d - medianDay) <= 3);
+    const daysConsistent = allEndOfMonth || days.every((d) => Math.abs(d - medianDay) <= 5);
     if (!daysConsistent) continue;
 
-    // Check amount consistency: exact for EMIs, within 5% for others
+    // Check amount consistency: exact for EMIs, <= 5% for Salary/Rent/SIP, <= 25% for variable Utilities
     const amounts = txs.map((t) => t.amountPaise).sort((a, b) => a - b);
     const medianAmt = amounts[Math.trunc(amounts.length / 2)];
     if (medianAmt <= 0) continue;
 
+    const isExactAmount = amounts.every((a) => a === medianAmt);
+    const classified = classifyRecurringKind(sample.description, sample.type, isExactAmount);
+    if (!classified) continue;
+
+    const tolerancePct =
+      classified.kind === 'emi' ? 0 : classified.kind === 'subscription_utility' ? 25 : 5;
     const amountsConsistent =
-      classified.kind === 'emi'
-        ? amounts.every((a) => a === medianAmt)
-        : amounts.every((a) => Math.abs(a - medianAmt) * 100 <= medianAmt * 5);
+      tolerancePct === 0
+        ? isExactAmount
+        : amounts.every((a) => Math.abs(a - medianAmt) * 100 <= medianAmt * tolerancePct);
     if (!amountsConsistent) continue;
 
     const item: DetectedRecurringItem = {

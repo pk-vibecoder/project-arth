@@ -131,4 +131,17 @@ describe('Recurring income & obligations detection', () => {
     const decToday = computeTodaySummary(zeroIncomeProfile, parsed, new Date(2026, 11, 5));
     expect(decToday.discretionaryBudgetPaise).toBe(15000000);
   });
+
+  it('detects variable utilities within 25% / +-5 days and unrecognized exact-amount monthly debits', () => {
+    const txs: Transaction[] = [
+      tx('u1', '2026-10-05', 'UPI/JIO FIBER POSTPAID', 'jio fiber postpaid', 99900, 'debit'),
+      tx('u2', '2026-11-09', 'UPI/JIO FIBER POSTPAID', 'jio fiber postpaid', 115000, 'debit'),
+      tx('g1', '2026-10-12', 'UPI/CULTFIT FITNESS CLUB', 'cultfit fitness club', 249900, 'debit'),
+      tx('g2', '2026-11-12', 'UPI/CULTFIT FITNESS CLUB', 'cultfit fitness club', 249900, 'debit'),
+    ];
+
+    const detected = detectRecurringPatterns(txs, [], []);
+    expect(detected.some((d) => d.kind === 'subscription_utility' && d.merchantKey.includes('jio'))).toBe(true);
+    expect(detected.some((d) => d.kind === 'subscription_utility' && d.merchantKey.includes('cultfit'))).toBe(true);
+  });
 });
