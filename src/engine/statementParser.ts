@@ -262,6 +262,7 @@ export function parseBankPdfLines(
     const firstAmtIdx = amounts[0].index ?? rest.length;
     const description = rest
       .slice(0, firstAmtIdx)
+      .trim()
       .replace(/^(\d{1,2}[-/]\d{1,2}[-/]\d{2,4}|\d{1,2}[-\s][A-Za-z]{3}[-\s]\d{2,4})\s+/, '')
       .replace(/\s+(\d{1,2}[-/]\d{1,2}[-/]\d{2,4})$/, '')
       .trim();

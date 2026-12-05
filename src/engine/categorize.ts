@@ -24,7 +24,15 @@ export function extractMerchantKey(description: string): string {
     });
 
   const candidate = parts.find((p) => !p.includes('@') && p.length >= 3) ?? parts[0] ?? raw;
-  return candidate.replace(/[^a-z0-9\s]/g, '').trim().slice(0, 32) || 'unknown';
+  return (
+    candidate
+      .replace(/\b\d{1,2}[-/]\d{1,2}[-/]\d{2,4}\b/g, '')
+      .replace(/\b\d{4,}\b/g, '')
+      .replace(/[^a-z0-9\s]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 32) || 'unknown'
+  );
 }
 
 const KEYWORD_RULES: Array<{ keywords: string[]; category: Category }> = [
