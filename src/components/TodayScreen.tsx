@@ -2,21 +2,36 @@ import React, { useState } from 'react';
 import { Plus, Upload } from 'lucide-react';
 import { formatINR, rupeesToPaise } from '../engine/money';
 import { categorizeTransaction, extractMerchantKey } from '../engine/categorize';
-import type { Category, TodaySummary, Transaction } from '../engine/types';
+import type {
+  Category,
+  OverspendAnalysis,
+  RecoveryChoice,
+  RecoveryMode,
+  TodaySummary,
+  Transaction,
+} from '../engine/types';
 import { EXPENSE_CATEGORIES } from '../engine/types';
 
 interface Props {
   summary: TodaySummary;
+  overspend: OverspendAnalysis;
+  activeRecovery: RecoveryChoice | null;
   learnedRules: Record<string, Category>;
   onOpenImport: () => void;
   onAddManualTx: (tx: Transaction) => Promise<void>;
+  onAcceptRecovery: (mode: RecoveryMode) => Promise<void>;
+  onClearRecovery: () => Promise<void>;
 }
 
 export const TodayScreen: React.FC<Props> = ({
   summary,
+  overspend,
+  activeRecovery,
   learnedRules,
   onOpenImport,
   onAddManualTx,
+  onAcceptRecovery,
+  onClearRecovery,
 }) => {
   const [showQuickAdd, setShowQuickAdd] = useState(false);
   const [amount, setAmount] = useState('');
@@ -63,9 +78,16 @@ export const TodayScreen: React.FC<Props> = ({
       {/* Hero Safe-to-Spend Card */}
       <div className="rounded-3xl bg-[#131620] border border-white/[0.08] p-6 space-y-5">
         <div className="flex items-center justify-between">
-          <span className="text-xs font-medium uppercase tracking-widest text-slate-400">
-            Safe to spend today
-          </span>
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-medium uppercase tracking-widest text-slate-400">
+              Safe to spend today
+            </span>
+            {summary.recoveryModeLabel && (
+              <span className="px-2 py-0.5 rounded-full bg-[#F59E0B]/15 border border-[#F59E0B]/30 text-[10px] font-semibold text-[#F59E0B]">
+                {summary.recoveryModeLabel}
+              </span>
+            )}
+          </div>
           <span className="text-xs text-slate-400 tabular-nums">
             {summary.daysLeftInMonth}d left
           </span>
@@ -103,7 +125,90 @@ export const TodayScreen: React.FC<Props> = ({
             </span>
           </div>
         )}
+        {summary.upcomingBillsThisMonthPaise > 0 && (
+          <div className="flex items-center justify-between text-xs text-slate-400 tabular-nums">
+            <span>Reserved for Upcoming Bills</span>
+            <span className="text-slate-200 font-medium">
+              {formatINR(summary.upcomingBillsThisMonthPaise)} this mo
+            </span>
+          </div>
+        )}
       </div>
+
+      {/* Overspend Recovery Plan */}
+      {(overspend.isOver || activeRecovery) && (
+        <div className="rounded-3xl bg-[#131620] border border-[#F59E0B]/35 p-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] uppercase tracking-widest text-[#F59E0B] font-semibold">
+              {activeRecovery ? 'Recovery Plan Active' : 'Overspend Recovery'}
+            </span>
+            {activeRecovery && (
+              <button
+                type="button"
+                onClick={onClearRecovery}
+                className="text-[11px] text-slate-400 hover:text-white"
+              >
+                Reset
+              </button>
+            )}
+          </div>
+          <p className="text-xs text-slate-200 leading-relaxed">{overspend.spreadSummary}</p>
+
+          <div className="space-y-2 pt-1">
+            <button
+              type="button"
+              onClick={() => onAcceptRecovery('spread_days')}
+              className={`w-full text-left p-3 rounded-2xl border text-xs transition ${
+                activeRecovery?.mode === 'spread_days'
+                  ? 'bg-[#6E56CF]/20 border-[#6E56CF] text-white'
+                  : 'bg-[#0B0D12] border-white/10 text-slate-300 hover:border-white/25'
+              }`}
+            >
+              <div className="font-semibold text-white">a) Spread evenly over remaining days</div>
+              <div className="text-slate-400 mt-0.5 tabular-nums">
+                Trim {formatINR(overspend.spreadTrimPerDayPaise)}/day for {overspend.daysLeftInMonth} days
+              </div>
+            </button>
+
+            {overspend.categoryCuts.length > 0 && (
+              <button
+                type="button"
+                onClick={() => onAcceptRecovery('cut_categories')}
+                className={`w-full text-left p-3 rounded-2xl border text-xs transition ${
+                  activeRecovery?.mode === 'cut_categories'
+                    ? 'bg-[#6E56CF]/20 border-[#6E56CF] text-white'
+                    : 'bg-[#0B0D12] border-white/10 text-slate-300 hover:border-white/25'
+                }`}
+              >
+                <div className="font-semibold text-white">b) Cut flexible categories</div>
+                <div className="text-slate-400 mt-0.5">
+                  {overspend.categoryCuts
+                    .map((c) => `${c.category}: -${formatINR(c.suggestedCutPaise)}`)
+                    .join(' • ')}
+                </div>
+              </button>
+            )}
+
+            {overspend.goalSlipName && (
+              <button
+                type="button"
+                onClick={() => onAcceptRecovery('reduce_goal')}
+                className={`w-full text-left p-3 rounded-2xl border text-xs transition ${
+                  activeRecovery?.mode === 'reduce_goal'
+                    ? 'bg-[#6E56CF]/20 border-[#6E56CF] text-white'
+                    : 'bg-[#0B0D12] border-white/10 text-slate-300 hover:border-white/25'
+                }`}
+              >
+                <div className="font-semibold text-white">c) Absorb from this month&apos;s goal</div>
+                <div className="text-slate-400 mt-0.5">
+                  {overspend.goalSlipName} slips by ~{overspend.goalSlipMonths} month
+                  {overspend.goalSlipMonths > 1 ? 's' : ''}
+                </div>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Quick Actions */}
       <div className="grid grid-cols-2 gap-3">

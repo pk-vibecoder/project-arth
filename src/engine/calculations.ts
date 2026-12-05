@@ -1,13 +1,16 @@
+import { sumUpcomingBillsForMonth } from './recovery';
 import type {
   FinancialProfile,
   LoanItem,
   AssetItem,
   PositionSummary,
+  RecoveryChoice,
   SpendSummary,
   TodayStatus,
   TodaySummary,
   Transaction,
   Category,
+  UpcomingBill,
 } from './types';
 
 const FIXED_OR_SAVING_CATEGORIES = new Set<Category>([
@@ -29,6 +32,8 @@ export function computeTodaySummary(
   transactions: Transaction[],
   now: Date = new Date(),
   goalContributionMonthlyPaise: number = 0,
+  upcomingBills: UpcomingBill[] = [],
+  recoveryChoice: RecoveryChoice | null = null,
 ): TodaySummary {
   const year = now.getFullYear();
   const month0 = now.getMonth();
@@ -42,6 +47,7 @@ export function computeTodaySummary(
   const fixedObligationsPaise =
     profile.rentPaise + profile.emiObligationsPaise + profile.insuranceMonthlyPaise;
   const committedSavingsPaise = profile.sipCommittedPaise;
+  const upcomingBillsThisMonthPaise = sumUpcomingBillsForMonth(upcomingBills, monthKey);
 
   // Expected income this month: profile baseline + any extra credits logged this month above 0 if profile income is 0
   const loggedCreditsThisMonth = transactions
@@ -53,7 +59,11 @@ export function computeTodaySummary(
 
   const discretionaryBudgetPaise = Math.max(
     0,
-    expectedIncomePaise - fixedObligationsPaise - committedSavingsPaise - goalContributionMonthlyPaise,
+    expectedIncomePaise -
+      fixedObligationsPaise -
+      committedSavingsPaise -
+      goalContributionMonthlyPaise -
+      upcomingBillsThisMonthPaise,
   );
 
   // Variable / discretionary spend so far this month (avoid double-counting fixed obligations/SIPs)
@@ -66,36 +76,74 @@ export function computeTodaySummary(
     )
     .reduce((acc, t) => acc + t.amountPaise, 0);
 
+  let effectiveGoalContributionPaise = goalContributionMonthlyPaise;
+  let recoveryModeLabel: string | null = null;
+  const activeRecovery =
+    recoveryChoice && recoveryChoice.monthKey === monthKey ? recoveryChoice : null;
+
+  if (activeRecovery) {
+    const dayNum = Math.min(
+      activeRecovery.totalDaysInPlan,
+      Math.max(1, currentDay - activeRecovery.acceptedAtDay + 1),
+    );
+    recoveryModeLabel = `Recovery mode: day ${dayNum} of ${activeRecovery.totalDaysInPlan}`;
+    if (activeRecovery.mode === 'reduce_goal') {
+      effectiveGoalContributionPaise = Math.max(
+        0,
+        goalContributionMonthlyPaise - activeRecovery.overspendPaise,
+      );
+    }
+  }
+
   const remainingBudgetPaise =
     expectedIncomePaise -
     fixedObligationsPaise -
     committedSavingsPaise -
-    goalContributionMonthlyPaise -
+    effectiveGoalContributionPaise -
+    upcomingBillsThisMonthPaise -
     spentSoFarPaise;
 
-  const safeToSpendTodayPaise =
+  let safeToSpendTodayPaise =
     remainingBudgetPaise <= 0 ? 0 : Math.trunc(remainingBudgetPaise / daysLeftInMonth);
 
   const dailyBaselinePaise =
     discretionaryBudgetPaise <= 0 ? 0 : Math.trunc(discretionaryBudgetPaise / totalDays);
 
+  if (activeRecovery && activeRecovery.mode !== 'reduce_goal') {
+    const trim = Math.trunc((activeRecovery.overspendPaise + daysLeftInMonth - 1) / daysLeftInMonth);
+    const recoveredLimit = Math.max(0, dailyBaselinePaise - trim);
+    safeToSpendTodayPaise = Math.min(safeToSpendTodayPaise, recoveredLimit);
+  }
+
   const goalAllocationTodayPaise =
-    goalContributionMonthlyPaise <= 0 ? 0 : Math.trunc(goalContributionMonthlyPaise / totalDays);
+    effectiveGoalContributionPaise <= 0 ? 0 : Math.trunc(effectiveGoalContributionPaise / totalDays);
 
   const progressPercent =
     discretionaryBudgetPaise <= 0
       ? 100
       : Math.min(100, Math.trunc((spentSoFarPaise * 100) / discretionaryBudgetPaise));
 
+  const expectedPacePaise = Math.trunc((discretionaryBudgetPaise * currentDay) / totalDays);
+  const paceThresholdPaise = expectedPacePaise + Math.trunc((expectedPacePaise * 5) / 100);
+
   let status: TodayStatus = 'on_track';
   let statusLine = 'On track — spending pace is within your monthly plan.';
 
-  if (remainingBudgetPaise <= 0 || spentSoFarPaise > discretionaryBudgetPaise) {
+  if (
+    remainingBudgetPaise <= 0 ||
+    spentSoFarPaise > discretionaryBudgetPaise ||
+    (spentSoFarPaise > paceThresholdPaise && !activeRecovery)
+  ) {
     status = 'over';
-    statusLine = 'Over budget — pause discretionary spends for the rest of the month.';
-  } else if (safeToSpendTodayPaise < Math.trunc((dailyBaselinePaise * 75) / 100)) {
+    statusLine = 'Over pace — pick a recovery option below to get back on plan.';
+  } else if (
+    activeRecovery ||
+    safeToSpendTodayPaise < Math.trunc((dailyBaselinePaise * 75) / 100)
+  ) {
     status = 'caution';
-    statusLine = 'Caution — daily allowance has tightened to protect your savings goal.';
+    statusLine = activeRecovery
+      ? 'Recovery active — stick to your adjusted daily limit.'
+      : 'Caution — daily allowance has tightened to protect your savings goal.';
   }
 
   const todayTransactions = transactions
@@ -106,14 +154,16 @@ export function computeTodaySummary(
     safeToSpendTodayPaise,
     dailyBaselinePaise,
     discretionaryBudgetPaise,
-    goalContributionMonthlyPaise,
+    goalContributionMonthlyPaise: effectiveGoalContributionPaise,
     goalAllocationTodayPaise,
+    upcomingBillsThisMonthPaise,
     spentSoFarPaise,
     remainingBudgetPaise,
     daysLeftInMonth,
     progressPercent,
     status,
     statusLine,
+    recoveryModeLabel,
     todayTransactions,
   };
 }

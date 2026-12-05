@@ -84,13 +84,71 @@ export interface TodaySummary {
   discretionaryBudgetPaise: number;
   goalContributionMonthlyPaise: number;
   goalAllocationTodayPaise: number;
+  upcomingBillsThisMonthPaise: number;
   spentSoFarPaise: number;
   remainingBudgetPaise: number;
   daysLeftInMonth: number;
   progressPercent: number;
   status: TodayStatus;
   statusLine: string;
+  recoveryModeLabel: string | null;
   todayTransactions: Transaction[];
+}
+
+export interface UpcomingBill {
+  id: string;
+  name: string;
+  amountPaise: number;
+  dueDate: string; // YYYY-MM-DD
+}
+
+export type RecoveryMode = 'spread_days' | 'cut_categories' | 'reduce_goal';
+
+export interface RecoveryChoice {
+  mode: RecoveryMode;
+  monthKey: string;
+  acceptedAtDay: number;
+  totalDaysInPlan: number;
+  overspendPaise: number;
+  targetGoalId?: string;
+}
+
+export interface CategoryCutSuggestion {
+  category: Category;
+  spentPaise: number;
+  suggestedCutPaise: number;
+}
+
+export interface OverspendAnalysis {
+  isOver: boolean;
+  overspendPaise: number;
+  expectedPacePaise: number;
+  daysLeftInMonth: number;
+  spreadTrimPerDayPaise: number;
+  spreadSummary: string;
+  categoryCuts: CategoryCutSuggestion[];
+  goalSlipName: string | null;
+  goalSlipMonths: number;
+  goalIdToReduce: string | null;
+}
+
+export interface ForecastPoint {
+  dayIndex: number;
+  date: string;
+  label: string;
+  balancePaise: number;
+  bufferPaise: number;
+}
+
+export interface ForecastSummary {
+  points: ForecastPoint[];
+  minBufferPaise: number;
+  minProjectedBalancePaise: number;
+  firstDipDate: string | null;
+  firstDipBalancePaise: number | null;
+  avgDailyEssentialPaise: number;
+  avgDailyFlexiblePaise: number;
+  suggestedFixes: string[];
 }
 
 export type GoalPriority = 'high' | 'medium' | 'low';

@@ -5,8 +5,10 @@ import type {
   FinancialProfile,
   GoalItem,
   LoanItem,
+  RecoveryChoice,
   RedemptionAssumptions,
   Transaction,
+  UpcomingBill,
 } from '../engine/types';
 import { defaultRedemptionAssumptions } from '../engine/goals';
 import {
@@ -25,6 +27,9 @@ export interface VaultData {
   merchantRules: Record<string, Category>;
   goals: GoalItem[];
   redemptionAssumptions: RedemptionAssumptions;
+  upcomingBills: UpcomingBill[];
+  recoveryChoice: RecoveryChoice | null;
+  minBufferPaise: number;
 }
 
 interface VaultMeta {
@@ -83,6 +88,9 @@ export function createEmptyVaultData(): VaultData {
     merchantRules: {},
     goals: [],
     redemptionAssumptions: defaultRedemptionAssumptions(),
+    upcomingBills: [],
+    recoveryChoice: null,
+    minBufferPaise: 2500000, // ₹25,000 default
   };
 }
 
@@ -144,6 +152,9 @@ export async function unlockEncryptedVault(passcode: string): Promise<{
     merchantRules: rawData.merchantRules ?? {},
     goals: rawData.goals ?? [],
     redemptionAssumptions: rawData.redemptionAssumptions ?? empty.redemptionAssumptions,
+    upcomingBills: rawData.upcomingBills ?? [],
+    recoveryChoice: rawData.recoveryChoice ?? null,
+    minBufferPaise: rawData.minBufferPaise ?? empty.minBufferPaise,
   };
   return { key, data };
 }

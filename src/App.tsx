@@ -13,7 +13,9 @@ import {
   computeSpendSummary,
   computeTodaySummary,
 } from './engine/calculations';
+import { compute90DayForecast } from './engine/forecast';
 import { computeGoalsOverview } from './engine/goals';
+import { computeOverspendAnalysis } from './engine/recovery';
 import { createSampleDataset } from './engine/sampleData';
 import type {
   AssetItem,
@@ -21,8 +23,10 @@ import type {
   FinancialProfile,
   GoalItem,
   LoanItem,
+  RecoveryMode,
   RedemptionAssumptions,
   Transaction,
+  UpcomingBill,
 } from './engine/types';
 import {
   getVaultMeta,
@@ -182,6 +186,46 @@ export const App: React.FC = () => {
     await persist({ ...vaultData, redemptionAssumptions: next });
   }
 
+  async function handleAddUpcomingBill(bill: UpcomingBill) {
+    if (!vaultData) return;
+    await persist({ ...vaultData, upcomingBills: [...vaultData.upcomingBills, bill] });
+  }
+
+  async function handleDeleteUpcomingBill(id: string) {
+    if (!vaultData) return;
+    await persist({
+      ...vaultData,
+      upcomingBills: vaultData.upcomingBills.filter((b) => b.id !== id),
+    });
+  }
+
+  async function handleUpdateMinBuffer(minBufferPaise: number) {
+    if (!vaultData) return;
+    await persist({ ...vaultData, minBufferPaise: Math.max(0, minBufferPaise) });
+  }
+
+  async function handleAcceptRecovery(mode: RecoveryMode, overspendPaise: number, daysLeft: number, goalId?: string) {
+    if (!vaultData) return;
+    const d = new Date();
+    const mKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    await persist({
+      ...vaultData,
+      recoveryChoice: {
+        mode,
+        monthKey: mKey,
+        acceptedAtDay: d.getDate(),
+        totalDaysInPlan: daysLeft,
+        overspendPaise,
+        targetGoalId: goalId,
+      },
+    });
+  }
+
+  async function handleClearRecovery() {
+    if (!vaultData) return;
+    await persist({ ...vaultData, recoveryChoice: null });
+  }
+
   async function handleImportTransactions(items: Transaction[]): Promise<number> {
     if (!vaultData) return 0;
     const baseTxs = vaultData.profile.isSampleData
@@ -268,17 +312,35 @@ export const App: React.FC = () => {
     vaultData.redemptionAssumptions,
     now,
   );
+  const overspendAnalysis = computeOverspendAnalysis(
+    vaultData.profile,
+    vaultData.transactions,
+    vaultData.goals,
+    vaultData.upcomingBills,
+    now,
+  );
   const todaySummary = computeTodaySummary(
     vaultData.profile,
     vaultData.transactions,
     now,
     goalsOverview.totalCommittedMonthlyPaise,
+    vaultData.upcomingBills,
+    vaultData.recoveryChoice,
   );
   const positionSummary = computePositionSummary(
     vaultData.profile,
     vaultData.loans,
     vaultData.assets,
     vaultData.transactions,
+    now,
+  );
+  const forecastSummary = compute90DayForecast(
+    vaultData.profile,
+    vaultData.loans,
+    vaultData.transactions,
+    vaultData.goals,
+    vaultData.upcomingBills,
+    vaultData.minBufferPaise,
     now,
   );
   const spendSummary = computeSpendSummary(vaultData.transactions, now);
@@ -331,12 +393,32 @@ export const App: React.FC = () => {
         {tab === 'today' && (
           <TodayScreen
             summary={todaySummary}
+            overspend={overspendAnalysis}
+            activeRecovery={vaultData.recoveryChoice}
             learnedRules={vaultData.merchantRules}
             onOpenImport={() => setShowImport(true)}
             onAddManualTx={handleAddManualTx}
+            onAcceptRecovery={(mode) =>
+              handleAcceptRecovery(
+                mode,
+                overspendAnalysis.overspendPaise,
+                overspendAnalysis.daysLeftInMonth,
+                overspendAnalysis.goalIdToReduce ?? undefined,
+              )
+            }
+            onClearRecovery={handleClearRecovery}
           />
         )}
-        {tab === 'position' && <PositionScreen summary={positionSummary} />}
+        {tab === 'position' && (
+          <PositionScreen
+            summary={positionSummary}
+            forecast={forecastSummary}
+            upcomingBills={vaultData.upcomingBills}
+            onUpdateMinBuffer={handleUpdateMinBuffer}
+            onAddUpcomingBill={handleAddUpcomingBill}
+            onDeleteUpcomingBill={handleDeleteUpcomingBill}
+          />
+        )}
         {tab === 'spend' && (
           <SpendScreen summary={spendSummary} onCategorize={handleCategorize} />
         )}
