@@ -27,7 +27,11 @@ interface Props {
   onAddManualTx: (tx: Transaction) => Promise<void>;
   onAcceptRecovery: (mode: RecoveryMode) => Promise<void>;
   onClearRecovery: () => Promise<void>;
-  onConfirmRecurring: (item: DetectedRecurringItem, editedAmountPaise?: number) => Promise<void>;
+  onConfirmRecurring: (
+    item: DetectedRecurringItem,
+    editedAmountPaise?: number,
+    editedKind?: DetectedRecurringItem['kind'],
+  ) => Promise<void>;
   onIgnoreRecurring: (signature: string) => Promise<void>;
   onCompleteLoan: (loanId: string, outstandingPaise: number, annualRateBps: number, monthsLeft: number) => Promise<void>;
   onDismissLoanPrompt: () => void;
@@ -56,6 +60,7 @@ export const TodayScreen: React.FC<Props> = ({
   const [catOverride, setCatOverride] = useState<Category | 'auto'>('auto');
   const [editingSig, setEditingSig] = useState<string | null>(null);
   const [editedRupees, setEditedRupees] = useState('');
+  const [editedKind, setEditedKind] = useState<DetectedRecurringItem['kind']>('subscription_utility');
   const [loanOut, setLoanOut] = useState('');
   const [loanRate, setLoanRate] = useState('8.5');
   const [loanMonths, setLoanMonths] = useState('120');
@@ -245,22 +250,37 @@ export const TodayScreen: React.FC<Props> = ({
                 </div>
                 <p className="text-sm text-white font-medium leading-snug">{item.promptText}</p>
                 {isEditing && (
-                  <input
-                    type="number"
-                    autoFocus
-                    value={editedRupees}
-                    onChange={(e) => setEditedRupees(e.target.value)}
-                    placeholder="Amount in ₹"
-                    className="w-full px-3 py-2 rounded-xl bg-[#0B0D12] border border-white/10 text-white tabular-nums"
-                  />
+                  <div className="grid grid-cols-2 gap-2">
+                    <select
+                      value={editedKind}
+                      onChange={(e) => setEditedKind(e.target.value as DetectedRecurringItem['kind'])}
+                      className="px-3 py-2 rounded-xl bg-[#0B0D12] border border-white/10 text-white"
+                    >
+                      <option value="subscription_utility">Subscription / Utility</option>
+                      <option value="rent">Rent</option>
+                      <option value="emi">EMI</option>
+                      <option value="sip">SIP / Investment</option>
+                      <option value="insurance">Insurance</option>
+                      <option value="salary">Salary</option>
+                    </select>
+                    <input
+                      type="number"
+                      autoFocus
+                      value={editedRupees}
+                      onChange={(e) => setEditedRupees(e.target.value)}
+                      placeholder="Amount in ₹"
+                      className="px-3 py-2 rounded-xl bg-[#0B0D12] border border-white/10 text-white tabular-nums"
+                    />
+                  </div>
                 )}
                 <div className="grid grid-cols-3 gap-2">
                   <button
                     type="button"
                     onClick={async () => {
                       const amt = isEditing && editedRupees ? rupeesToPaise(editedRupees) : undefined;
+                      const kind = isEditing ? editedKind : undefined;
                       setEditingSig(null);
-                      await onConfirmRecurring(item, amt);
+                      await onConfirmRecurring(item, amt, kind);
                     }}
                     className="py-2 rounded-xl bg-[#6E56CF] text-white font-semibold"
                   >
@@ -271,6 +291,7 @@ export const TodayScreen: React.FC<Props> = ({
                     onClick={() => {
                       setEditingSig(isEditing ? null : item.signature);
                       setEditedRupees(String(Math.trunc(item.amountPaise / 100)));
+                      setEditedKind(item.kind);
                     }}
                     className="py-2 rounded-xl bg-white/[0.06] text-slate-200 font-medium"
                   >

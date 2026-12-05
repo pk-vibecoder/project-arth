@@ -230,22 +230,27 @@ export const App: React.FC = () => {
     await persist({ ...vaultData, recoveryChoice: null });
   }
 
-  async function handleConfirmRecurring(item: DetectedRecurringItem, editedAmountPaise?: number) {
+  async function handleConfirmRecurring(
+    item: DetectedRecurringItem,
+    editedAmountPaise?: number,
+    editedKind?: DetectedRecurringItem['kind'],
+  ) {
     if (!vaultData) return;
     const amt = editedAmountPaise && editedAmountPaise > 0 ? editedAmountPaise : item.amountPaise;
+    const effectiveKind = editedKind ?? item.kind;
     const nextProfile = { ...vaultData.profile };
     let nextLoans = [...vaultData.loans];
     let linkedLoanId: string | undefined;
 
-    if (item.kind === 'salary') {
+    if (effectiveKind === 'salary') {
       nextProfile.monthlyIncomePaise = amt;
-    } else if (item.kind === 'rent') {
+    } else if (effectiveKind === 'rent') {
       nextProfile.rentPaise += amt;
-    } else if (item.kind === 'insurance') {
+    } else if (effectiveKind === 'insurance') {
       nextProfile.insuranceMonthlyPaise += amt;
-    } else if (item.kind === 'sip') {
+    } else if (effectiveKind === 'sip') {
       nextProfile.sipCommittedPaise += amt;
-    } else if (item.kind === 'emi') {
+    } else if (effectiveKind === 'emi') {
       nextProfile.emiObligationsPaise += amt;
       const newLoan: LoanItem = {
         id: `loan_${Date.now()}`,
@@ -262,17 +267,23 @@ export const App: React.FC = () => {
 
     const confirmed: ConfirmedRecurringItem = {
       signature: item.signature,
-      kind: item.kind,
+      kind: effectiveKind,
       name: item.merchantKey.toUpperCase(),
       amountPaise: amt,
       dayOfMonth: item.dayOfMonth,
       linkedLoanId,
     };
 
+    const nextRules = { ...vaultData.merchantRules };
+    if (effectiveKind === 'subscription_utility') {
+      nextRules[item.merchantKey] = 'Utilities & Bills';
+    }
+
     await persist({
       ...vaultData,
       profile: nextProfile,
       loans: nextLoans,
+      merchantRules: nextRules,
       confirmedRecurring: [...vaultData.confirmedRecurring, confirmed],
     });
   }
