@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { extractMerchantKey } from '../categorize';
 import { detectRecurringChanges, detectRecurringPatterns } from '../recurring';
+import { parseBankPdfLines } from '../statementParser';
 import type { ConfirmedRecurringItem, Transaction } from '../types';
 
 function tx(
@@ -80,5 +82,22 @@ describe('Recurring income & obligations detection', () => {
     const alerts = detectRecurringChanges(txs, confirmed, detected, new Date(2026, 11, 15));
     expect(alerts.some((a) => a.kind === 'amount_changed')).toBe(true);
     expect(alerts.some((a) => a.kind === 'stopped')).toBe(true);
+  });
+
+  it('extracts employer and lender from Indian NEFT CR / NACH / 3-column PDF lines', () => {
+    expect(extractMerchantKey('NEFT CR-HDFC0000123-ACME TECH PVT LTD-9988')).toBe('acme tech pvt ltd');
+    expect(extractMerchantKey('NACH-DR-123456-HDFC LTD')).toBe('hdfc ltd');
+
+    const pdfLines = [
+      '01/10/2026 01/10/2026 NEFT CR-HDFC0000123-ACME TECH PVT LTD 0.00 1,50,000.00 2,50,000.00',
+      '01/11/2026 01/11/2026 NEFT CR-HDFC0000999-ACME TECH PVT LTD 0.00 1,50,000.00 4,00,000.00',
+      '10/10/2026 10/10/2026 NACH-1122-HDFC LTD EMI 18,500.00 0.00 2,31,500.00',
+      '10/11/2026 10/11/2026 NACH-3344-HDFC LTD EMI 18,500.00 0.00 3,81,500.00',
+    ];
+    const parsed = parseBankPdfLines(pdfLines, {});
+    expect(parsed).toHaveLength(4);
+    const detected = detectRecurringPatterns(parsed, [], []);
+    expect(detected.some((d) => d.kind === 'salary' && d.amountPaise === 15000000)).toBe(true);
+    expect(detected.some((d) => d.kind === 'emi' && d.amountPaise === 1850000)).toBe(true);
   });
 });

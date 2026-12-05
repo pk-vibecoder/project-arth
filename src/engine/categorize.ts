@@ -4,12 +4,24 @@ export function extractMerchantKey(description: string): string {
   const raw = description.trim().toLowerCase();
   if (!raw) return 'unknown';
 
-  // Extract merchant segment from Indian UPI narrations:
-  // e.g. "UPI/43401234/DR/SWIGGY/YESB/swiggy@ybl" or "UPI-ZOMATO-paytmqr@ptybl"
+  // Extract merchant/employer segment from Indian bank & UPI narrations:
+  // Handles slashes, hyphens, pipes, asterisks, and filters out bank codes / IFSC / transfer prefixes.
+  const noise = new Set([
+    'upi', 'dr', 'cr', 'neft', 'neft cr', 'neft dr', 'imps', 'rtgs',
+    'pos', 'atm', 'bil', 'nach', 'ach', 'ecs', 'by transfer', 'to transfer',
+    'inb', 'mb', 'rev', 'trf',
+  ]);
+
   const parts = raw
-    .split(/[\/\-|]+/)
+    .split(/[\/\-|*]+/)
     .map((p) => p.trim())
-    .filter((p) => p && !/^\d+$/.test(p) && !['upi', 'dr', 'cr', 'neft', 'imps', 'rtgs', 'pos', 'atm', 'bil'].includes(p));
+    .filter((p) => {
+      if (!p || /^\d+$/.test(p)) return false;
+      if (noise.has(p)) return false;
+      // Skip IFSC codes (e.g. HDFC0000123, SBIN0001234) and pure ref tokens
+      if (/^[a-z]{4}0[a-z0-9]{6}$/i.test(p)) return false;
+      return true;
+    });
 
   const candidate = parts.find((p) => !p.includes('@') && p.length >= 3) ?? parts[0] ?? raw;
   return candidate.replace(/[^a-z0-9\s]/g, '').trim().slice(0, 32) || 'unknown';

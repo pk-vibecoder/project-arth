@@ -242,25 +242,56 @@ export function parseBankPdfLines(
   learnedRules: Record<string, Category>,
 ): Transaction[] {
   const transactions: Transaction[] = [];
-  const linePattern =
-    /^(\d{1,2}[-/]\d{1,2}[-/]\d{2,4}|\d{1,2}[-\s][A-Za-z]{3}[-\s]\d{2,4})\s+(.+?)\s+([\d,]+\.\d{2})(?:\s+([\d,]+\.\d{2}))?(?:\s+(CR|DR))?$/i;
+  const datePrefixPattern =
+    /^(\d{1,2}[-/]\d{1,2}[-/]\d{2,4}|\d{1,2}[-\s][A-Za-z]{3}[-\s]\d{2,4})\s+(.+)$/;
+  const moneyTokenPattern = /[\d,]+\.\d{2}/g;
 
   for (let i = 0; i < lines.length; i++) {
     const clean = lines[i].replace(/\s+/g, ' ').trim();
-    const match = linePattern.exec(clean);
-    if (!match) continue;
+    const dateMatch = datePrefixPattern.exec(clean);
+    if (!dateMatch) continue;
 
-    const dateIso = parseIndianDate(match[1]);
+    const dateIso = parseIndianDate(dateMatch[1]);
     if (!dateIso) continue;
 
-    const description = match[2].trim();
-    const amountPaise = Math.abs(rupeesToPaise(match[3]));
+    const rest = dateMatch[2];
+    const amounts = Array.from(rest.matchAll(moneyTokenPattern));
+    if (amounts.length === 0) continue;
+
+    // Strip optional trailing balance if 2+ numeric columns exist (e.g. [Debit, Credit, Balance] or [Amount, Balance])
+    const firstAmtIdx = amounts[0].index ?? rest.length;
+    const description = rest
+      .slice(0, firstAmtIdx)
+      .replace(/^(\d{1,2}[-/]\d{1,2}[-/]\d{2,4}|\d{1,2}[-\s][A-Za-z]{3}[-\s]\d{2,4})\s+/, '')
+      .trim();
+    if (!description) continue;
+
+    const parsedNums = amounts.map((m) => Math.abs(rupeesToPaise(m[0])));
+    // If 3 numbers (Debit, Credit, Balance): pick non-zero of first two; if 2 numbers (Amount, Balance): pick first non-zero; else first
+    let amountPaise = 0;
+    let balancePaise: number | null = null;
+    if (parsedNums.length >= 3) {
+      const debit = parsedNums[0];
+      const credit = parsedNums[1];
+      amountPaise = debit > 0 ? debit : credit;
+      balancePaise = parsedNums[parsedNums.length - 1];
+    } else if (parsedNums.length === 2) {
+      amountPaise = parsedNums[0] > 0 ? parsedNums[0] : parsedNums[1];
+      balancePaise = parsedNums[1];
+    } else {
+      amountPaise = parsedNums[0];
+    }
     if (amountPaise <= 0) continue;
 
-    const balancePaise = match[4] ? rupeesToPaise(match[4]) : null;
-    const hint = (match[5] ?? '').toLowerCase();
+    const hintMatch = /\b(CR|DR)\b/i.exec(rest.slice(firstAmtIdx));
+    const hint = (hintMatch?.[1] ?? '').toLowerCase();
+    const isCreditFrom3Col = parsedNums.length >= 3 && parsedNums[0] === 0 && parsedNums[1] > 0;
     const type: 'debit' | 'credit' =
-      hint === 'cr' || /salary|neft cr|interest|refund/i.test(description) ? 'credit' : 'debit';
+      hint === 'cr' ||
+      isCreditFrom3Col ||
+      /salary|neft cr|payroll|interest|refund/i.test(description)
+        ? 'credit'
+        : 'debit';
 
     transactions.push({
       id: buildTxId(dateIso, description, amountPaise, type, i),
