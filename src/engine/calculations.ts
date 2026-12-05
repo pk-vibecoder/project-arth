@@ -49,13 +49,27 @@ export function computeTodaySummary(
   const committedSavingsPaise = profile.sipCommittedPaise;
   const upcomingBillsThisMonthPaise = sumUpcomingBillsForMonth(upcomingBills, monthKey);
 
-  // Expected income this month: profile baseline + any extra credits logged this month above 0 if profile income is 0
+  // Expected income this month: profile baseline, or credits this month, or last-day-of-prior-month salary
   const loggedCreditsThisMonth = transactions
     .filter((t) => t.type === 'credit' && t.date.startsWith(monthKey))
     .reduce((acc, t) => acc + t.amountPaise, 0);
 
+  const prevMonthEnd = new Date(year, month0, 0);
+  const prevMonthKey = `${prevMonthEnd.getFullYear()}-${String(prevMonthEnd.getMonth() + 1).padStart(2, '0')}`;
+  const prevMonthEndCredits = transactions
+    .filter((t) => {
+      if (t.type !== 'credit' || !t.date.startsWith(prevMonthKey)) return false;
+      const day = parseInt(t.date.slice(8, 10), 10);
+      return day >= 28;
+    })
+    .reduce((acc, t) => acc + t.amountPaise, 0);
+
   const expectedIncomePaise =
-    profile.monthlyIncomePaise > 0 ? profile.monthlyIncomePaise : loggedCreditsThisMonth;
+    profile.monthlyIncomePaise > 0
+      ? profile.monthlyIncomePaise
+      : loggedCreditsThisMonth > 0
+        ? loggedCreditsThisMonth
+        : prevMonthEndCredits;
 
   const discretionaryBudgetPaise = Math.max(
     0,

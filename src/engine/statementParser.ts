@@ -263,11 +263,11 @@ export function parseBankPdfLines(
     const description = rest
       .slice(0, firstAmtIdx)
       .replace(/^(\d{1,2}[-/]\d{1,2}[-/]\d{2,4}|\d{1,2}[-\s][A-Za-z]{3}[-\s]\d{2,4})\s+/, '')
+      .replace(/\s+(\d{1,2}[-/]\d{1,2}[-/]\d{2,4})$/, '')
       .trim();
     if (!description) continue;
 
     const parsedNums = amounts.map((m) => Math.abs(rupeesToPaise(m[0])));
-    // If 3 numbers (Debit, Credit, Balance): pick non-zero of first two; if 2 numbers (Amount, Balance): pick first non-zero; else first
     let amountPaise = 0;
     let balancePaise: number | null = null;
     if (parsedNums.length >= 3) {
@@ -286,10 +286,17 @@ export function parseBankPdfLines(
     const hintMatch = /\b(CR|DR)\b/i.exec(rest.slice(firstAmtIdx));
     const hint = (hintMatch?.[1] ?? '').toLowerCase();
     const isCreditFrom3Col = parsedNums.length >= 3 && parsedNums[0] === 0 && parsedNums[1] > 0;
+    const prevBal = transactions.length > 0 ? transactions[transactions.length - 1].balancePaise : null;
+    const isCreditFromBalance =
+      prevBal !== null && balancePaise !== null && balancePaise - prevBal === amountPaise;
+    const isDebitFromBalance =
+      prevBal !== null && balancePaise !== null && prevBal - balancePaise === amountPaise;
+
     const type: 'debit' | 'credit' =
       hint === 'cr' ||
       isCreditFrom3Col ||
-      /salary|neft cr|payroll|interest|refund/i.test(description)
+      isCreditFromBalance ||
+      (!isDebitFromBalance && /salary|neft cr|payroll|interest|refund/i.test(description))
         ? 'credit'
         : 'debit';
 

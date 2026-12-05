@@ -88,10 +88,11 @@ export function detectRecurringPatterns(
     const classified = classifyRecurringKind(sample.description, sample.type);
     if (!classified) continue;
 
-    // Check day-of-month consistency (within 3 days)
+    // Check day-of-month consistency (within 3 days, or all end-of-month 28..31)
     const days = txs.map((t) => parseDayOfMonth(t.date)).sort((a, b) => a - b);
     const medianDay = days[Math.trunc(days.length / 2)];
-    const daysConsistent = days.every((d) => Math.abs(d - medianDay) <= 3);
+    const allEndOfMonth = days.every((d) => d >= 28);
+    const daysConsistent = allEndOfMonth || days.every((d) => Math.abs(d - medianDay) <= 3);
     if (!daysConsistent) continue;
 
     // Check amount consistency: exact for EMIs, within 5% for others
@@ -116,8 +117,8 @@ export function detectRecurringPatterns(
       sampleDescription: sample.description,
       promptText:
         classified.kind === 'salary'
-          ? `Looks like your salary: ${formatINR(medianAmt)} around the ${ordinalDay(medianDay)} of each month. Confirm?`
-          : `Looks like a recurring ${classified.label}: ${formatINR(medianAmt)} (${sample.merchantKey.toUpperCase()}) around the ${ordinalDay(medianDay)} of each month. Confirm?`,
+          ? `Looks like your salary: ${formatINR(medianAmt)} around the ${allEndOfMonth ? 'end' : ordinalDay(medianDay)} of each month. Confirm?`
+          : `Looks like a recurring ${classified.label}: ${formatINR(medianAmt)} (${sample.merchantKey.toUpperCase()}) around the ${allEndOfMonth ? 'end' : ordinalDay(medianDay)} of each month. Confirm?`,
     };
 
     if (classified.kind === 'salary') {

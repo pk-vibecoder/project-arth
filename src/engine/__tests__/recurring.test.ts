@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { computeTodaySummary } from '../calculations';
 import { extractMerchantKey } from '../categorize';
 import { detectRecurringChanges, detectRecurringPatterns } from '../recurring';
 import { parseBankPdfLines } from '../statementParser';
-import type { ConfirmedRecurringItem, Transaction } from '../types';
+import type { ConfirmedRecurringItem, FinancialProfile, Transaction } from '../types';
 
 function tx(
   id: string,
@@ -99,5 +100,35 @@ describe('Recurring income & obligations detection', () => {
     const detected = detectRecurringPatterns(parsed, [], []);
     expect(detected.some((d) => d.kind === 'salary' && d.amountPaise === 15000000)).toBe(true);
     expect(detected.some((d) => d.kind === 'emi' && d.amountPaise === 1850000)).toBe(true);
+  });
+
+  it('detects HDFC PDF balance-inferred credits and end-of-prior-month salary (Oct 31 + Nov 30)', () => {
+    const hdfcPdfLines = [
+      '30/10/26 UPI-GROCERIES 000111 30/10/26 2,000.00 10,000.00',
+      '31/10/26 NEFT-ACME CORP 000222 31/10/26 1,50,000.00 1,60,000.00',
+      '30/11/26 NEFT-ACME CORP 000333 30/11/26 1,50,000.00 3,10,000.00',
+    ];
+    const parsed = parseBankPdfLines(hdfcPdfLines, {});
+    expect(parsed[1].type).toBe('credit');
+    expect(parsed[2].type).toBe('credit');
+
+    const detected = detectRecurringPatterns(parsed, [], []);
+    expect(detected).toHaveLength(1);
+    expect(detected[0].kind).toBe('salary');
+    expect(detected[0].promptText).toContain('end of each month');
+
+    const zeroIncomeProfile: FinancialProfile = {
+      id: 'primary',
+      monthlyIncomePaise: 0,
+      rentPaise: 0,
+      emiObligationsPaise: 0,
+      insuranceMonthlyPaise: 0,
+      sipCommittedPaise: 0,
+      bankBalancePaise: 31000000,
+      onboardingCompleted: true,
+      isSampleData: false,
+    };
+    const decToday = computeTodaySummary(zeroIncomeProfile, parsed, new Date(2026, 11, 5));
+    expect(decToday.discretionaryBudgetPaise).toBe(15000000);
   });
 });

@@ -88,11 +88,14 @@ export function compute90DayForecast(
   for (let i = 0; i < 90; i++) {
     const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i);
     const dIso = toIsoDate(d);
+    const isLastDayOfMonth = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate() === d.getDate();
 
     if (i > 0) {
-      // Salary & monthly fixed commitments hit on the 1st of each month
-      if (d.getDate() === 1) {
+      // Salary credited on last day of month (for prior-month-end salary) or 1st fixed commitments
+      if (isLastDayOfMonth) {
         runningBalancePaise += profile.monthlyIncomePaise;
+      }
+      if (d.getDate() === 1) {
         runningBalancePaise -= monthlyFixedOutPaise;
         runningBalancePaise -= monthlyGoalsPaise;
       }
