@@ -2,6 +2,7 @@ import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type {
   AssetItem,
   Category,
+  ConfirmedRecurringItem,
   FinancialProfile,
   GoalItem,
   LoanItem,
@@ -30,6 +31,8 @@ export interface VaultData {
   upcomingBills: UpcomingBill[];
   recoveryChoice: RecoveryChoice | null;
   minBufferPaise: number;
+  confirmedRecurring: ConfirmedRecurringItem[];
+  ignoredRecurringSignatures: string[];
 }
 
 interface VaultMeta {
@@ -91,6 +94,8 @@ export function createEmptyVaultData(): VaultData {
     upcomingBills: [],
     recoveryChoice: null,
     minBufferPaise: 2500000, // ₹25,000 default
+    confirmedRecurring: [],
+    ignoredRecurringSignatures: [],
   };
 }
 
@@ -155,6 +160,8 @@ export async function unlockEncryptedVault(passcode: string): Promise<{
     upcomingBills: rawData.upcomingBills ?? [],
     recoveryChoice: rawData.recoveryChoice ?? null,
     minBufferPaise: rawData.minBufferPaise ?? empty.minBufferPaise,
+    confirmedRecurring: rawData.confirmedRecurring ?? [],
+    ignoredRecurringSignatures: rawData.ignoredRecurringSignatures ?? [],
   };
   return { key, data };
 }

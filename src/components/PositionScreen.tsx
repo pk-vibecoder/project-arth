@@ -326,13 +326,21 @@ export const PositionScreen: React.FC<Props> = ({
             {summary.loanBreakdown.map((l) => (
               <div key={l.id} className="py-2.5 flex items-center justify-between text-xs">
                 <div>
-                  <p className="text-white font-medium">{l.name}</p>
+                  <div className="flex items-center gap-2">
+                    <p className="text-white font-medium">{l.name}</p>
+                    {l.isIncomplete && (
+                      <span className="px-2 py-0.5 rounded-full bg-[#F59E0B]/15 text-[#F59E0B] text-[10px] font-semibold">
+                        Incomplete
+                      </span>
+                    )}
+                  </div>
                   <p className="text-slate-500">
                     {(l.annualRateBps / 100).toFixed(2)}% • EMI {formatINR(l.emiPaise)}
+                    {l.monthsLeft ? ` • ${l.monthsLeft}m left` : ''}
                   </p>
                 </div>
                 <span className="text-slate-200 font-semibold tabular-nums">
-                  {formatINR(l.outstandingPaise)}
+                  {l.isIncomplete && l.outstandingPaise === 0 ? 'Needs details' : formatINR(l.outstandingPaise)}
                 </span>
               </div>
             ))}

@@ -36,6 +36,8 @@ export interface LoanItem {
   outstandingPaise: number;
   annualRateBps: number; // e.g., 850 = 8.50%
   emiPaise: number;
+  monthsLeft?: number;
+  isIncomplete?: boolean;
 }
 
 export interface AssetItem {
@@ -149,6 +151,41 @@ export interface ForecastSummary {
   avgDailyEssentialPaise: number;
   avgDailyFlexiblePaise: number;
   suggestedFixes: string[];
+}
+
+export type RecurringKind =
+  | 'salary'
+  | 'emi'
+  | 'sip'
+  | 'insurance'
+  | 'rent'
+  | 'subscription_utility';
+
+export interface DetectedRecurringItem {
+  signature: string;
+  kind: RecurringKind;
+  label: string;
+  merchantKey: string;
+  amountPaise: number;
+  dayOfMonth: number;
+  monthsSeen: number;
+  promptText: string;
+  sampleDescription: string;
+}
+
+export interface ConfirmedRecurringItem {
+  signature: string;
+  kind: RecurringKind;
+  name: string;
+  amountPaise: number;
+  dayOfMonth: number;
+  linkedLoanId?: string;
+}
+
+export interface RecurringChangeAlert {
+  signature: string;
+  kind: 'amount_changed' | 'stopped' | 'new_recurring';
+  message: string;
 }
 
 export type GoalPriority = 'high' | 'medium' | 'low';

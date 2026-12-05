@@ -16,10 +16,13 @@ import {
 import { compute90DayForecast } from './engine/forecast';
 import { computeGoalsOverview } from './engine/goals';
 import { computeOverspendAnalysis } from './engine/recovery';
+import { detectRecurringChanges, detectRecurringPatterns } from './engine/recurring';
 import { createSampleDataset } from './engine/sampleData';
 import type {
   AssetItem,
   Category,
+  ConfirmedRecurringItem,
+  DetectedRecurringItem,
   FinancialProfile,
   GoalItem,
   LoanItem,
@@ -54,6 +57,7 @@ export const App: React.FC = () => {
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const [showSecurity, setShowSecurity] = useState(false);
+  const [pendingLoanId, setPendingLoanId] = useState<string | null>(null);
 
   const hiddenAtRef = useRef<number | null>(null);
   const bgTimerRef = useRef<number | null>(null);
@@ -226,6 +230,77 @@ export const App: React.FC = () => {
     await persist({ ...vaultData, recoveryChoice: null });
   }
 
+  async function handleConfirmRecurring(item: DetectedRecurringItem, editedAmountPaise?: number) {
+    if (!vaultData) return;
+    const amt = editedAmountPaise && editedAmountPaise > 0 ? editedAmountPaise : item.amountPaise;
+    const nextProfile = { ...vaultData.profile };
+    let nextLoans = [...vaultData.loans];
+    let linkedLoanId: string | undefined;
+
+    if (item.kind === 'salary') {
+      nextProfile.monthlyIncomePaise = amt;
+    } else if (item.kind === 'rent') {
+      nextProfile.rentPaise += amt;
+    } else if (item.kind === 'insurance') {
+      nextProfile.insuranceMonthlyPaise += amt;
+    } else if (item.kind === 'sip') {
+      nextProfile.sipCommittedPaise += amt;
+    } else if (item.kind === 'emi') {
+      nextProfile.emiObligationsPaise += amt;
+      const newLoan: LoanItem = {
+        id: `loan_${Date.now()}`,
+        name: item.merchantKey.toUpperCase(),
+        outstandingPaise: 0,
+        annualRateBps: 0,
+        emiPaise: amt,
+        isIncomplete: true,
+      };
+      nextLoans = [...nextLoans, newLoan];
+      linkedLoanId = newLoan.id;
+      setPendingLoanId(newLoan.id);
+    }
+
+    const confirmed: ConfirmedRecurringItem = {
+      signature: item.signature,
+      kind: item.kind,
+      name: item.merchantKey.toUpperCase(),
+      amountPaise: amt,
+      dayOfMonth: item.dayOfMonth,
+      linkedLoanId,
+    };
+
+    await persist({
+      ...vaultData,
+      profile: nextProfile,
+      loans: nextLoans,
+      confirmedRecurring: [...vaultData.confirmedRecurring, confirmed],
+    });
+  }
+
+  async function handleIgnoreRecurring(signature: string) {
+    if (!vaultData) return;
+    await persist({
+      ...vaultData,
+      ignoredRecurringSignatures: [...vaultData.ignoredRecurringSignatures, signature],
+    });
+  }
+
+  async function handleCompleteLoan(
+    loanId: string,
+    outstandingPaise: number,
+    annualRateBps: number,
+    monthsLeft: number,
+  ) {
+    if (!vaultData) return;
+    const nextLoans = vaultData.loans.map((l) =>
+      l.id === loanId
+        ? { ...l, outstandingPaise, annualRateBps, monthsLeft, isIncomplete: false }
+        : l,
+    );
+    setPendingLoanId(null);
+    await persist({ ...vaultData, loans: nextLoans });
+  }
+
   async function handleImportTransactions(items: Transaction[]): Promise<number> {
     if (!vaultData) return 0;
     const baseTxs = vaultData.profile.isSampleData
@@ -344,6 +419,20 @@ export const App: React.FC = () => {
     now,
   );
   const spendSummary = computeSpendSummary(vaultData.transactions, now);
+  const detectedRecurring = detectRecurringPatterns(
+    vaultData.transactions,
+    vaultData.confirmedRecurring,
+    vaultData.ignoredRecurringSignatures,
+  );
+  const recurringAlerts = detectRecurringChanges(
+    vaultData.transactions,
+    vaultData.confirmedRecurring,
+    detectedRecurring,
+    now,
+  );
+  const pendingLoanToComplete = pendingLoanId
+    ? vaultData.loans.find((l) => l.id === pendingLoanId) ?? null
+    : null;
 
   return (
     <div className="min-h-screen bg-[#0B0D12] text-[#F5F7FA] flex flex-col">
@@ -395,6 +484,9 @@ export const App: React.FC = () => {
             summary={todaySummary}
             overspend={overspendAnalysis}
             activeRecovery={vaultData.recoveryChoice}
+            detectedRecurring={detectedRecurring}
+            changeAlerts={recurringAlerts}
+            pendingLoanToComplete={pendingLoanToComplete}
             learnedRules={vaultData.merchantRules}
             onOpenImport={() => setShowImport(true)}
             onAddManualTx={handleAddManualTx}
@@ -407,6 +499,10 @@ export const App: React.FC = () => {
               )
             }
             onClearRecovery={handleClearRecovery}
+            onConfirmRecurring={handleConfirmRecurring}
+            onIgnoreRecurring={handleIgnoreRecurring}
+            onCompleteLoan={handleCompleteLoan}
+            onDismissLoanPrompt={() => setPendingLoanId(null)}
           />
         )}
         {tab === 'position' && (
