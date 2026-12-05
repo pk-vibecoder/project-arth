@@ -14,6 +14,8 @@ export const StatementImportModal: React.FC<Props> = ({ learnedRules, onImport, 
   const fileRef = useRef<HTMLInputElement>(null);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
+  const [pendingPdfFile, setPendingPdfFile] = useState<File | null>(null);
+  const [pdfPassword, setPdfPassword] = useState('');
   const [csvRaw, setCsvRaw] = useState('');
   const [headers, setHeaders] = useState<string[] | null>(null);
   const [dateIdx, setDateIdx] = useState(0);
@@ -21,23 +23,48 @@ export const StatementImportModal: React.FC<Props> = ({ learnedRules, onImport, 
   const [debitIdx, setDebitIdx] = useState(2);
   const [creditIdx, setCreditIdx] = useState(-1);
 
+  async function importPdf(file: File, password?: string) {
+    try {
+      const txs = await parsePdfStatement(file, learnedRules, password);
+      if (txs.length === 0) {
+        setError('No readable transaction lines found in this PDF. Try exporting CSV from your bank portal.');
+        setStatus('');
+        setPendingPdfFile(null);
+        return;
+      }
+      const added = await onImport(txs);
+      setPendingPdfFile(null);
+      setPdfPassword('');
+      setStatus(`Imported ${added} new transactions from PDF (${txs.length} parsed).`);
+    } catch (err: unknown) {
+      const name = (err as { name?: string })?.name;
+      if (name === 'PasswordException') {
+        setPendingPdfFile(file);
+        setStatus('');
+        setError(
+          password
+            ? 'Incorrect PDF password. Please try again.'
+            : 'This PDF is password-protected. Enter the PDF password below (never saved or sent anywhere).',
+        );
+      } else {
+        setPendingPdfFile(null);
+        setError(err instanceof Error ? err.message : 'Failed to parse PDF statement.');
+        setStatus('');
+      }
+    }
+  }
+
   async function handleFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
     setError('');
     setStatus(`Reading ${file.name}...`);
     setHeaders(null);
+    setPendingPdfFile(null);
 
     try {
       if (file.name.toLowerCase().endsWith('.pdf')) {
-        const txs = await parsePdfStatement(file, learnedRules);
-        if (txs.length === 0) {
-          setError('No readable transaction lines found in this PDF. Try exporting CSV from your bank portal.');
-          setStatus('');
-          return;
-        }
-        const added = await onImport(txs);
-        setStatus(`Imported ${added} new transactions from PDF (${txs.length} parsed).`);
+        await importPdf(file);
       } else {
         const text = await file.text();
         const res = parseStatementCsv(text, learnedRules);
@@ -111,6 +138,37 @@ export const StatementImportModal: React.FC<Props> = ({ learnedRules, onImport, 
           <div className="p-3.5 rounded-2xl bg-[#EF4444]/10 border border-[#EF4444]/25 text-xs text-[#EF4444]">
             {error}
           </div>
+        )}
+
+        {pendingPdfFile && (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setError('');
+              setStatus(`Unlocking ${pendingPdfFile.name}...`);
+              await importPdf(pendingPdfFile, pdfPassword);
+            }}
+            className="space-y-3 p-4 rounded-2xl bg-[#0B0D12] border border-white/10 text-xs"
+          >
+            <p className="text-slate-300 font-medium">
+              Unlock {pendingPdfFile.name}
+            </p>
+            <input
+              type="password"
+              required
+              autoFocus
+              value={pdfPassword}
+              onChange={(e) => setPdfPassword(e.target.value)}
+              placeholder="PDF password (e.g. DOB or Customer ID)"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#131620] border border-white/10 text-white focus:outline-none focus:border-[#6E56CF]"
+            />
+            <button
+              type="submit"
+              className="w-full py-2.5 rounded-xl bg-[#6E56CF] text-white font-semibold"
+            >
+              Unlock &amp; Import PDF
+            </button>
+          </form>
         )}
 
         {headers && (

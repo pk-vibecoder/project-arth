@@ -11,9 +11,13 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
 export async function parsePdfStatement(
   file: File,
   learnedRules: Record<string, Category>,
+  password?: string,
 ): Promise<Transaction[]> {
   const buffer = await file.arrayBuffer();
-  const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(buffer) }).promise;
+  const pdf = await pdfjsLib.getDocument({
+    data: new Uint8Array(buffer),
+    password: password || undefined,
+  }).promise;
   const allLines: string[] = [];
 
   for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
