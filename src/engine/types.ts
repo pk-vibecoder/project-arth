@@ -83,6 +83,8 @@ export type TodayStatus = 'on_track' | 'caution' | 'over';
 export interface TodaySummary {
   safeToSpendTodayPaise: number;
   dailyBaselinePaise: number;
+  expectedIncomePaise: number;
+  committedOutflowsPaise: number;
   discretionaryBudgetPaise: number;
   goalContributionMonthlyPaise: number;
   goalAllocationTodayPaise: number;

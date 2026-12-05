@@ -167,6 +167,8 @@ export function computeTodaySummary(
   return {
     safeToSpendTodayPaise,
     dailyBaselinePaise,
+    expectedIncomePaise,
+    committedOutflowsPaise: fixedObligationsPaise + committedSavingsPaise + upcomingBillsThisMonthPaise,
     discretionaryBudgetPaise,
     goalContributionMonthlyPaise: effectiveGoalContributionPaise,
     goalAllocationTodayPaise,

@@ -144,4 +144,23 @@ describe('Recurring income & obligations detection', () => {
     expect(detected.some((d) => d.kind === 'subscription_utility' && d.merchantKey.includes('jio'))).toBe(true);
     expect(detected.some((d) => d.kind === 'subscription_utility' && d.merchantKey.includes('cultfit'))).toBe(true);
   });
+
+  it('detects variable Credit Card bills, heals ACH/month-tag keys, and classifies NACH SIPs as SIP', () => {
+    const txs: Transaction[] = [
+      // Variable credit card bill with month tags in legacy merchantKey
+      tx('cc1', '2026-10-08', 'UPI-CRED CLUB OCT26', 'cred club oct26', 1840000, 'debit'),
+      tx('cc2', '2026-11-12', 'UPI-CRED CLUB NOV26', 'cred club nov26', 2610000, 'debit'),
+      // Legacy unstripped ACH D prefix in stored merchantKey
+      tx('ach1', '2026-10-05', 'ACH D- BAJAJ FINSERV-112233', 'ach d', 1200000, 'debit'),
+      tx('ach2', '2026-11-05', 'ACH D- BAJAJ FINSERV-445566', 'ach d', 1200000, 'debit'),
+      // NACH Mutual Fund must be SIP, not EMI
+      tx('sip1', '2026-10-10', 'NACH-MUTUAL FUND-HDFC MF', 'mutual fund', 1000000, 'debit'),
+      tx('sip2', '2026-11-10', 'NACH-MUTUAL FUND-HDFC MF', 'mutual fund', 1000000, 'debit'),
+    ];
+
+    const detected = detectRecurringPatterns(txs, [], []);
+    expect(detected.some((d) => d.kind === 'emi' && d.label === 'Credit Card Bill' && d.merchantKey === 'cred club')).toBe(true);
+    expect(detected.some((d) => d.kind === 'emi' && d.merchantKey.includes('bajaj finserv'))).toBe(true);
+    expect(detected.some((d) => d.kind === 'sip' && d.merchantKey.includes('mutual fund'))).toBe(true);
+  });
 });

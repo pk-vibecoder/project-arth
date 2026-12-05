@@ -1,3 +1,4 @@
+import { extractMerchantKey } from './categorize';
 import { formatINR } from './money';
 import type {
   ConfirmedRecurringItem,
@@ -24,8 +25,8 @@ function ordinalDay(day: number): string {
 function classifyRecurringKind(
   description: string,
   type: 'debit' | 'credit',
-  isExactMonthlyAmount: boolean,
-): { kind: RecurringKind; label: string } | null {
+  isNearFixedAmount: boolean,
+): { kind: RecurringKind; label: string; isVariableCard?: boolean } | null {
   const text = description.toLowerCase();
   if (type === 'credit') {
     if (/(sal|salary|payroll|neft cr|employer)/.test(text)) {
@@ -34,23 +35,27 @@ function classifyRecurringKind(
     return { kind: 'salary', label: 'Salary' };
   }
 
-  if (/(emi|ecs|nach|ach|hdfc ltd|bajaj finserv|lic hfl|pnb housing|home loan|loan|cred|sbicard|icici bank|axis bank|kotak)/.test(text)) {
-    return { kind: 'emi', label: 'EMI' };
-  }
+  // Check specific categories BEFORE generic ACH/NACH/ECS so NACH SIPs & Insurance aren't misclassified as EMIs
   if (/(sip|mutual fund|zerodha|groww|kuvera|coin|nps|iccl|indian clearing|bse star|amc|mf |hdfc mf|sbi mf|icici pru mf|nippon|parag|axis mf|mirae|upstox|angel)/.test(text)) {
     return { kind: 'sip', label: 'SIP / Investment' };
   }
   if (/(lic|hdfc life|icici pru|tata aia|max life|sbi life|star health|niva|care health|hdfc ergo|insurance|policy|acko|bajaj allianz)/.test(text)) {
     return { kind: 'insurance', label: 'Insurance' };
   }
+  if (/(cred|sbicard|sbi card|credit card|cc bill|onecard|amex|rbl card|indusind card|scb card|hdfc card|icici card|axis card)/.test(text)) {
+    return { kind: 'emi', label: 'Credit Card Bill', isVariableCard: true };
+  }
   if (/(rent|nobroker|landlord|mygate|society|maintenance)/.test(text)) {
     return { kind: 'rent', label: 'Rent' };
   }
-  if (/(netflix|spotify|prime|hotstar|youtube|apple|airtel|jio|vi |vodafone|msedcl|mahavitaran|electricity|broadband|mngl|gas|water|billdesk|bbps|bharat bill)/.test(text)) {
+  if (/(netflix|spotify|prime|hotstar|youtube|apple|airtel|jio|vi |vodafone|msedcl|mahavitaran|electricity|broadband|mngl|gas|water|billdesk|bbps|bharat bill|tata power|bescom)/.test(text)) {
     return { kind: 'subscription_utility', label: 'Subscription / Utility' };
   }
-  // Surface any other monthly recurring debit (e.g. exact fixed debit or consistent monthly bill) so nothing is silently missed
-  if (isExactMonthlyAmount) {
+  if (/(emi|ecs|nach|ach|hdfc ltd|bajaj finserv|lic hfl|pnb housing|home loan|car loan|loan|icici bank|axis bank|kotak)/.test(text)) {
+    return { kind: 'emi', label: 'EMI' };
+  }
+  // Surface any other monthly recurring debit with consistent amount so nothing is silently missed
+  if (isNearFixedAmount) {
     return { kind: 'subscription_utility', label: 'Recurring Obligation' };
   }
   return null;
@@ -69,11 +74,24 @@ export function detectRecurringPatterns(
   const confirmedSigs = new Set(confirmedItems.map((c) => c.signature));
   const ignoredSet = new Set(ignoredSignatures);
 
-  // Group by (type + merchantKey)
+  // Group by (type + merchantKey), healing legacy unstripped bank prefixes/month tags from stored txs
   const groups = new Map<string, Transaction[]>();
   for (const tx of transactions) {
-    if (!tx.merchantKey || tx.merchantKey === 'unknown') continue;
-    const sig = `${tx.type}:${tx.merchantKey}`;
+    const rawSig = `${tx.type}:${tx.merchantKey}`;
+    let key = tx.merchantKey;
+    if (
+      !confirmedSigs.has(rawSig) &&
+      !ignoredSet.has(rawSig) &&
+      tx.description &&
+      (!key ||
+        key === 'unknown' ||
+        /^(ach d|ach dr|nach dr|nach tp|ecs dr|ib billpay|autopay|billpay)/.test(key) ||
+        /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)\d{0,4}\b/.test(key))
+    ) {
+      key = extractMerchantKey(tx.description);
+    }
+    if (!key || key === 'unknown') continue;
+    const sig = `${tx.type}:${key}`;
     const list = groups.get(sig) ?? [];
     list.push(tx);
     groups.set(sig, list);
@@ -91,35 +109,41 @@ export function detectRecurringPatterns(
 
     const sample = txs[0];
 
-    // Check day-of-month consistency (within 5 days for weekends/holidays, or all end-of-month 28..31)
-    const days = txs.map((t) => parseDayOfMonth(t.date)).sort((a, b) => a - b);
-    const medianDay = days[Math.trunc(days.length / 2)];
-    const allEndOfMonth = days.every((d) => d >= 28);
-    const daysConsistent = allEndOfMonth || days.every((d) => Math.abs(d - medianDay) <= 5);
-    if (!daysConsistent) continue;
-
-    // Check amount consistency: exact for EMIs, <= 5% for Salary/Rent/SIP, <= 25% for variable Utilities
+    // Check amount consistency: Credit Card bills vary each month; Utilities <= 40%; SIP/Insurance <= 15%; EMI/Salary/Rent <= 5%
     const amounts = txs.map((t) => t.amountPaise).sort((a, b) => a - b);
     const medianAmt = amounts[Math.trunc(amounts.length / 2)];
     if (medianAmt <= 0) continue;
 
-    const isExactAmount = amounts.every((a) => a === medianAmt);
-    const classified = classifyRecurringKind(sample.description, sample.type, isExactAmount);
+    const isNearFixedAmount = amounts.every((a) => Math.abs(a - medianAmt) * 100 <= medianAmt * 5);
+    const classified = classifyRecurringKind(sample.description, sample.type, isNearFixedAmount);
     if (!classified) continue;
 
-    const tolerancePct =
-      classified.kind === 'emi' ? 0 : classified.kind === 'subscription_utility' ? 25 : 5;
-    const amountsConsistent =
-      tolerancePct === 0
-        ? isExactAmount
-        : amounts.every((a) => Math.abs(a - medianAmt) * 100 <= medianAmt * tolerancePct);
+    // Check day-of-month consistency (+-7 days for variable cards/utilities, +-5 days otherwise, or all end-of-month 28..31)
+    const days = txs.map((t) => parseDayOfMonth(t.date)).sort((a, b) => a - b);
+    const medianDay = days[Math.trunc(days.length / 2)];
+    const allEndOfMonth = days.every((d) => d >= 28);
+    const dayWindow = classified.isVariableCard || classified.kind === 'subscription_utility' ? 7 : 5;
+    const daysConsistent = allEndOfMonth || days.every((d) => Math.abs(d - medianDay) <= dayWindow);
+    if (!daysConsistent) continue;
+
+    const tolerancePct = classified.isVariableCard
+      ? 1000
+      : classified.kind === 'subscription_utility'
+        ? 40
+        : classified.kind === 'sip' || classified.kind === 'insurance'
+          ? 15
+          : 5;
+    const amountsConsistent = classified.isVariableCard
+      ? true
+      : amounts.every((a) => Math.abs(a - medianAmt) * 100 <= medianAmt * tolerancePct);
     if (!amountsConsistent) continue;
 
+    const healedMerchantKey = sig.slice(sig.indexOf(':') + 1);
     const item: DetectedRecurringItem = {
       signature: sig,
       kind: classified.kind,
       label: classified.label,
-      merchantKey: sample.merchantKey,
+      merchantKey: healedMerchantKey,
       amountPaise: medianAmt,
       dayOfMonth: medianDay,
       monthsSeen: months.size,
@@ -127,7 +151,7 @@ export function detectRecurringPatterns(
       promptText:
         classified.kind === 'salary'
           ? `Looks like your salary: ${formatINR(medianAmt)} around the ${allEndOfMonth ? 'end' : ordinalDay(medianDay)} of each month. Confirm?`
-          : `Looks like a recurring ${classified.label}: ${formatINR(medianAmt)} (${sample.merchantKey.toUpperCase()}) around the ${allEndOfMonth ? 'end' : ordinalDay(medianDay)} of each month. Confirm?`,
+          : `Looks like a recurring ${classified.label}: ${formatINR(medianAmt)} (${healedMerchantKey.toUpperCase()}) around the ${allEndOfMonth ? 'end' : ordinalDay(medianDay)} of each month. Confirm?`,
     };
 
     if (classified.kind === 'salary') {

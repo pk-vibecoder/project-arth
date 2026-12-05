@@ -8,7 +8,10 @@ export function extractMerchantKey(description: string): string {
   // Handles slashes, hyphens, pipes, asterisks, and filters out bank codes / IFSC / transfer prefixes.
   const noise = new Set([
     'upi', 'dr', 'cr', 'neft', 'neft cr', 'neft dr', 'imps', 'rtgs',
-    'pos', 'atm', 'bil', 'nach', 'ach', 'ecs', 'by transfer', 'to transfer',
+    'pos', 'atm', 'bil', 'nach', 'nach dr', 'nach cr', 'nach tp',
+    'ach', 'ach d', 'ach dr', 'ach cr', 'ecs', 'ecs dr', 'ecs cr',
+    'ib billpay dr', 'ib billpay', 'billpay', 'autopay', 'si',
+    'vps', 'ips', 'atd', 'by transfer', 'to transfer',
     'inb', 'mb', 'rev', 'trf',
   ]);
 
@@ -26,7 +29,9 @@ export function extractMerchantKey(description: string): string {
   const candidate = parts.find((p) => !p.includes('@') && p.length >= 3) ?? parts[0] ?? raw;
   return (
     candidate
+      .replace(/^(ach\s*d|ach\s*dr|nach\s*dr|nach\s*tp|ecs\s*dr|ib\s*billpay\s*dr|billpay|autopay)\s+/g, '')
       .replace(/\b\d{1,2}[-/]\d{1,2}[-/]\d{2,4}\b/g, '')
+      .replace(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\s*\d{0,4}\b/g, '')
       .replace(/\b\d{4,}\b/g, '')
       .replace(/[^a-z0-9\s]/g, '')
       .replace(/\s+/g, ' ')

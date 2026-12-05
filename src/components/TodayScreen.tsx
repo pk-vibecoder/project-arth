@@ -144,6 +144,25 @@ export const TodayScreen: React.FC<Props> = ({
           <p className={`text-xs font-medium ${statusStyles.text}`}>{summary.statusLine}</p>
         </div>
 
+        {/* Transparent calculation breakdown */}
+        {summary.expectedIncomePaise > 0 && (
+          <div className="pt-2 border-t border-white/[0.06] flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-400 tabular-nums">
+            <span>Income {formatINR(summary.expectedIncomePaise)}</span>
+            <span>−</span>
+            <span>Confirmed Fixed/EMI/SIP {formatINR(summary.committedOutflowsPaise)}</span>
+            {summary.goalContributionMonthlyPaise > 0 && (
+              <>
+                <span>−</span>
+                <span>Goals {formatINR(summary.goalContributionMonthlyPaise)}</span>
+              </>
+            )}
+            <span>=</span>
+            <span className="text-slate-200 font-medium">
+              {formatINR(summary.discretionaryBudgetPaise)} pool
+            </span>
+          </div>
+        )}
+
         {summary.goalContributionMonthlyPaise > 0 && (
           <div className="pt-2 border-t border-white/[0.06] flex items-center justify-between text-xs text-slate-400 tabular-nums">
             <span>Committed to Goals</span>
